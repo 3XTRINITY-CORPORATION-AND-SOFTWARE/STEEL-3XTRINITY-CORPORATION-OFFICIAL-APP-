@@ -1,6 +1,29 @@
 import { playNote, sendNote } from "./engine";
 import { useSteel } from "./store";
 import type { MidiPortInfo } from "./types";
+import { EXTRA_IDS } from "@/lib/studio/motor/extras";
+import { runTrackTrioMotor } from "@/lib/studio/rack";
+import { useRack } from "@/lib/studio/rack-store";
+
+/** CC 20–29 → the ten Track Trio extras in registry order (0–10 intensity). Re-render offline, coalesced per frame. */
+export const MOTOR_CC_BASE = 20;
+let motorPending = false;
+export function motorCc(cc: number, v: number): boolean {
+  const id = EXTRA_IDS[cc - MOTOR_CC_BASE];
+  if (!id) return false;
+  const rack = useRack.getState();
+  rack.set({ motorBase: { ...rack.motorBase, [id]: Math.round(v * 20) / 2 } });
+  if (!motorPending) {
+    motorPending = true;
+    const flush = () => {
+      motorPending = false;
+      void runTrackTrioMotor({ geo: false });
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(flush);
+    else setTimeout(flush, 16);
+  }
+  return true;
+}
 
 let access: MIDIAccess | null = null;
 let boundIn: MIDIInput | null = null;
@@ -78,6 +101,7 @@ function onMidi(ev: MIDIMessageEvent) {
     else if (cc === 17) patch({ eqLo: 0.4 + v * 1.4 });
     else if (cc === 16) patch({ thresh: 0.1 + v * 0.7 });
     else if (cc === 76) patch({ hpHz: 30 + v * 370 });
+    else motorCc(cc, v);
   }
 }
 
