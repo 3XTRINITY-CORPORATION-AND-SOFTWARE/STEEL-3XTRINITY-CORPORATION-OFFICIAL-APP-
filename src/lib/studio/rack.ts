@@ -8,6 +8,10 @@ import { BANKS, type BankCurve } from "./banks";
 import { nightChain, runChain, type ChainCtx, type ChainStep } from "./chain";
 import { lookupHost } from "./geo";
 import { lockRhyme } from "./rhyme";
+import { placeOnGrid } from "@/lib/desk/clips";
+import { deskPatch, runMotor, type MotorResult } from "./motor/engine";
+import { geoDoor, type LiveGeo } from "./motor/geo";
+import { BUS_OBJECTS } from "./bus";
 import { useRack } from "./store";
 import { buildSpine, type ExtraRow } from "./theory";
 import type { Genre } from "./types";
@@ -57,6 +61,51 @@ function applyExtras(extras: ExtraRow[]) {
   pushParams();
 }
 
+/** The single geo door (ip-api via server fn) wrapped with the motor's offline fallback. */
+const liveGeo: LiveGeo = async (query) => {
+  const res = await lookupHost({ data: { query: query || undefined } });
+  return res.ok ? { ok: true, line: res.line, isp: res.isp, tz: res.tz } : { ok: false, error: res.error };
+};
+
+/**
+ * Track Trio motor → useRack + desk bridge. The one music motor; never touches useStudio.
+ * Takt-lock handoff: desk BPM + autoTakt, and the clips pipeline is re-gridded on the locked BPM.
+ */
+export async function runTrackTrioMotor(opts: { variant?: number; geo?: boolean } = {}): Promise<MotorResult> {
+  const rack = useRack.getState();
+  const desk = useDesk.getState();
+  const genre = studioGenre(desk.genre);
+  const bank = BANKS.find((b) => b.curve.genre === genre) ?? BANKS[0];
+  const variant = opts.variant ?? rack.motorVariant;
+  const result = await runMotor({
+    genre,
+    bpm: desk.bpm,
+    seed: (rack.seed || rack.paste || desk.palve || bank.name).trim(),
+    lyrics: rack.seed || desk.lyrics,
+    bankDirt: bank.curve.dirt,
+    bankClear: bank.curve.clear,
+    variant,
+    base: rack.motorBase,
+    busObjects: BUS_OBJECTS.map((o) => o.id),
+    geoQuery: rack.geoQuery,
+    liveGeo,
+    offline: opts.geo === false,
+  });
+  const patch = deskPatch(result);
+  const regions = patch.autoTakt && desk.regions.length ? placeOnGrid(desk.regions, patch.bpm) : desk.regions;
+  useDesk.getState().set({ ...patch, regions });
+  setEqGains(patch.eq);
+  pushParams();
+  useRack.getState().set({
+    motor: result,
+    motorVariant: result.variant.index,
+    extras: result.extras,
+    geoLine: opts.geo === false ? rack.geoLine : `${result.geo.line}${result.geo.isp ? ` · ${result.geo.isp}` : ""}`,
+    note: `track-trio v${result.variant.index}/${result.variantCount} · ${result.trace.join(" → ")}`,
+  });
+  return result;
+}
+
 async function runOp(op: string, ctx: ChainCtx): Promise<{ ok: boolean; note: string }> {
   const rack = useRack.getState();
   const desk = useDesk.getState();
@@ -76,7 +125,8 @@ async function runOp(op: string, ctx: ChainCtx): Promise<{ ok: boolean; note: st
     useRack.getState().set({ spine, extras: spine.extras });
     applyExtras(spine.extras);
     await applyGenre(deskGenre(genre));
-    return { ok: true, note: `extras ${spine.extras.length}` };
+    const motor = await runTrackTrioMotor({ geo: false });
+    return { ok: true, note: `extras ${motor.extras.length} · track-trio v${motor.variant.index}` };
   }
 
   if (op === "RHYME_LOCK") {
@@ -99,27 +149,19 @@ async function runOp(op: string, ctx: ChainCtx): Promise<{ ok: boolean; note: st
 
   if (op === "GEO_LOOKUP") {
     useRack.getState().set({ geoBusy: true });
-    try {
-      const res = await lookupHost({ data: { query: rack.geoQuery || undefined } });
-      if (res.ok) {
-        useRack.getState().set({ geoLine: `${res.line} · ${res.isp}`, geoBusy: false });
-        return { ok: true, note: "geoBusy only" };
-      }
-      useRack.getState().set({ geoLine: res.error, geoBusy: false });
-      return { ok: false, note: `geo fail — processing untouched` };
-    } catch {
-      useRack.getState().set({ geoBusy: false, geoLine: "timeout" });
-      return { ok: false, note: "geo fail — processing untouched" };
-    }
+    const res = await geoDoor(rack.geoQuery, liveGeo);
+    useRack.getState().set({ geoLine: `${res.line}${res.isp ? ` · ${res.isp}` : ""}`, geoBusy: false });
+    return { ok: !res.offline, note: res.offline ? `geo offline (${res.reason}) — processing untouched` : "geoBusy only" };
   }
 
   if (op === "EQ_WRITE") {
     const genre = studioGenre(desk.genre);
     const bank = BANKS.find((b) => b.curve.genre === genre) ?? BANKS[0];
-    const gains = curveToEq(bank.curve);
+    const motorEq = useRack.getState().motor?.eq;
+    const gains = motorEq ? motorEq.slice() : curveToEq(bank.curve);
     useDesk.getState().set({ eq: gains });
     setEqGains(gains);
-    return { ok: true, note: `keep rate · ${bank.name}` };
+    return { ok: true, note: `keep rate · ${motorEq ? "track-trio curve" : bank.name}` };
   }
 
   if (op === "MOTOR") {

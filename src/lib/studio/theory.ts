@@ -2,20 +2,9 @@ import { BANKS, type BankCurve, type SoundBank } from "./banks";
 import { NIGHT_HEAR_FIRST } from "./night";
 import type { Genre } from "./types";
 
-export const EXTRA_IDS = [
-  "MI44OR-5GEM",
-  "WHISP3RER",
-  "DIRT-COL",
-  "CLEAR-COL",
-  "THEORY-SPINE",
-  "ENERGY-MATCH",
-  "TAKT-LOCK",
-  "GYRATOR-AIR",
-  "PRESHAPE-SAT",
-  "STEREO-MX",
-] as const;
-
-export type ExtraId = (typeof EXTRA_IDS)[number];
+/** Single source of the ten extra ids is the Track Trio motor registry. */
+import { EXTRA_IDS, type ExtraId } from "./motor/extras";
+export { EXTRA_IDS, type ExtraId };
 
 export interface ExtraRow {
   id: ExtraId;

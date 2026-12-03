@@ -2,6 +2,8 @@ import { create } from "zustand";
 import type { ChainStep } from "./chain";
 import type { ExtraRow, TheorySpine } from "./theory";
 import type { PlaceId } from "./places";
+import type { MotorResult } from "./motor/engine";
+import type { Intensities } from "./motor/variants";
 
 const PIN_KEY = "steel-atlas-pins-v1";
 
@@ -48,6 +50,12 @@ export interface StudioRack {
   note: string | null;
   busy: boolean;
   pins: PlacePins;
+  /** Last Track Trio motor render (single music motor). */
+  motor: MotorResult | null;
+  /** Which closed-loop unique variant to render. */
+  motorVariant: number;
+  /** Per-extra intensity overrides (MIDI CC 20–29). */
+  motorBase: Partial<Intensities>;
   set: (p: Partial<StudioRack>) => void;
   togglePin: (place: PlaceId, i: number) => void;
 }
@@ -66,6 +74,9 @@ export const useRack = create<StudioRack>((set) => ({
   note: null,
   busy: false,
   pins: readPins(),
+  motor: null,
+  motorVariant: 0,
+  motorBase: {},
   set: (p) => set(p),
   togglePin: (place, i) =>
     set((s) => {
